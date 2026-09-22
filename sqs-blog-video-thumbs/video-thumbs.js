@@ -5,6 +5,7 @@
   /* ── SETTINGS ── */
   var CONFIG = {
     itemSelector: 'article.blog-item',   // each post card in the list
+    autoplay: false,                     // true = videos start on their own when they scroll into view
     visibleRatio: 0.35,                  // how much of a card must be on screen to play
     fetchAhead: '600px 0px',             // look up posts this far before they scroll into view
     releaseAfter: 15000,                 // free a video this long after it leaves the screen (ms)
@@ -32,7 +33,7 @@
 
     var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     var saveData = !!(navigator.connection && navigator.connection.saveData);
-    var autoplay = !reduced && !saveData;
+    var autoplay = CONFIG.autoplay && !reduced && !saveData;
 
     /* ── Look up each post's .mp4 ── */
     var VIDEO_FILE = /[^"'\s()<>]+\.(mp4|webm|mov)(\?[^"'\s()<>]*)?/i;
