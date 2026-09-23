@@ -1,24 +1,17 @@
-
 (function () {
-  const bound = new WeakSet();
-  const done = new WeakSet();
+  'use strict';
 
-  function animate(el) {
-    if (done.has(el)) return;
-    done.add(el);
-    const start = parseInt(el.dataset.start, 10) || 0;
-    const end = parseInt(el.dataset.end, 10) || 0;
-    const duration = parseInt(el.dataset.duration, 10) || 2000;
-    let t0 = null;
-    function step(ts) {
-      if (!t0) t0 = ts;
-      const p = Math.min((ts - t0) / duration, 1);
-      el.textContent = Math.floor(start + p * (end - start));
-      if (p < 1) requestAnimationFrame(step);
-      else el.textContent = end;
-    }
-    requestAnimationFrame(step);
-  }
+  const SELECTOR = '.counter';
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const seen = new WeakSet(); // counters already set up
+  const pending = new Set();  // counters waiting to animate
+
+  const toInt = (value, fallback) => {
+    const n = parseInt(value, 10);
+    return Number.isNaN(n) ? fallback : n;
+  };
+
+  /* ---------- Visibility checks ---------- */
 
   function isShowing(el) {
     if (el.checkVisibility) {
@@ -32,53 +25,107 @@
     return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < window.innerHeight;
   }
 
+  /* ---------- Animation ---------- */
+
+  function release(el) {
+    pending.delete(el);
+    io.unobserve(el);
+  }
+
+  function showFinal(el) {
+    release(el);
+    el.textContent = toInt(el.dataset.end, 0);
+  }
+
+  function animate(el) {
+    if (reduceMotion.matches) return showFinal(el);
+    release(el);
+
+    const start = toInt(el.dataset.start, 0);
+    const end = toInt(el.dataset.end, 0);
+    const duration = toInt(el.dataset.duration, 2000);
+    let t0 = null;
+
+    function step(ts) {
+      if (t0 === null) t0 = ts;
+      const p = Math.min((ts - t0) / duration, 1);
+      const eased = 1 - Math.pow(1 - p, 3); // ease-out: fast start, gentle landing
+      el.textContent = p < 1 ? Math.floor(start + eased * (end - start)) : end;
+      if (p < 1) requestAnimationFrame(step);
+    }
+
+    requestAnimationFrame(step);
+  }
+
+  /* ---------- Observers ---------- */
+
   const io = new IntersectionObserver((entries) => {
-    entries.forEach((entry) => {
-      const el = entry.target;
-      if (entry.isIntersecting && isShowing(el)) {
-        animate(el);
-        io.unobserve(el);
-      }
-    });
+    for (const entry of entries) {
+      if (entry.isIntersecting && isShowing(entry.target)) animate(entry.target);
+    }
   });
 
-  function scan() {
-    document.querySelectorAll('.counter').forEach((el) => {
-      if (bound.has(el)) return;
-      bound.add(el);
-      el.textContent = el.dataset.start || 0;
-      io.observe(el);
-    });
+  function register(el) {
+    if (seen.has(el)) return;
+    seen.add(el);
+
+    if (reduceMotion.matches) {
+      el.textContent = toInt(el.dataset.end, 0);
+      return;
+    }
+
+    el.textContent = toInt(el.dataset.start, 0);
+    pending.add(el);
+    io.observe(el);
   }
 
+  // Catches counters inside tabs that were visible-but-transparent when
+  // IntersectionObserver fired, and only loops over counters still waiting.
   function recheck() {
-    document.querySelectorAll('.counter').forEach((el) => {
-      if (bound.has(el) && !done.has(el) && inViewport(el) && isShowing(el)) {
-        animate(el);
-        io.unobserve(el);
-      }
-    });
+    for (const el of pending) {
+      if (el.isConnected && inViewport(el) && isShowing(el)) animate(el);
+    }
   }
 
-  // Catch counters that get added or moved in after load (tabs plugin)
   let queued = false;
-  new MutationObserver(() => {
+  function update() {
     if (queued) return;
     queued = true;
-    requestAnimationFrame(() => { queued = false; scan(); recheck(); });
+    requestAnimationFrame(() => {
+      queued = false;
+      document.querySelectorAll(SELECTOR).forEach(register);
+      recheck();
+    });
+  }
+
+  // New or moved counters (tabs plugin), ignoring the counters' own text updates
+  new MutationObserver((mutations) => {
+    for (const m of mutations) {
+      if (m.addedNodes.length && !m.target.closest?.(SELECTOR)) return update();
+    }
   }).observe(document.documentElement, { childList: true, subtree: true });
 
-  // Re-check after tab clicks (allowing time for fade transitions)
-  document.addEventListener('click', () => {
-    setTimeout(recheck, 50);
-    setTimeout(recheck, 400);
+  // Tab switches by mouse or keyboard, plus CSS fade completions
+  function onInteraction() {
+    if (!pending.size) return;
+    update();
+    setTimeout(update, 400); // fallback for JS-driven fades with no transitionend
+  }
+  document.addEventListener('click', onInteraction, { passive: true });
+  document.addEventListener('keydown', onInteraction, { passive: true });
+  document.addEventListener('transitionend', () => pending.size && update(), { passive: true });
+
+  // If the user turns on reduced motion mid-visit, settle everything
+  reduceMotion.addEventListener?.('change', (e) => {
+    if (e.matches) [...pending].forEach(showFinal);
   });
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => { scan(); recheck(); });
-  } else {
-    scan(); recheck();
-  }
-  window.addEventListener('load', () => { scan(); recheck(); });
-})();
+  /* ---------- Init ---------- */
 
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', update);
+  } else {
+    update();
+  }
+  window.addEventListener('load', update);
+})();
