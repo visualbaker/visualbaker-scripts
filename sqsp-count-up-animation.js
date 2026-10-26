@@ -3,13 +3,17 @@
 
   const SELECTOR = '.counter';
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-  const seen = new WeakSet(); // counters already set up
-  const pending = new Set();  // counters waiting to animate
+  const seen = new WeakSet();   // counters already set up
+  const pending = new Set();    // counters waiting to animate
 
   const toInt = (value, fallback) => {
     const n = parseInt(value, 10);
     return Number.isNaN(n) ? fallback : n;
   };
+
+  // Adds thousands separators (3,500) when the counter has data-separator
+  const format = (el, n) =>
+    el.hasAttribute('data-separator') ? n.toLocaleString('en-US') : n;
 
   /* ---------- Visibility checks ---------- */
 
@@ -34,7 +38,7 @@
 
   function showFinal(el) {
     release(el);
-    el.textContent = toInt(el.dataset.end, 0);
+    el.textContent = format(el, toInt(el.dataset.end, 0));
   }
 
   function animate(el) {
@@ -50,10 +54,9 @@
       if (t0 === null) t0 = ts;
       const p = Math.min((ts - t0) / duration, 1);
       const eased = 1 - Math.pow(1 - p, 3); // ease-out: fast start, gentle landing
-      el.textContent = p < 1 ? Math.floor(start + eased * (end - start)) : end;
+      el.textContent = format(el, p < 1 ? Math.floor(start + eased * (end - start)) : end);
       if (p < 1) requestAnimationFrame(step);
     }
-
     requestAnimationFrame(step);
   }
 
@@ -70,11 +73,11 @@
     seen.add(el);
 
     if (reduceMotion.matches) {
-      el.textContent = toInt(el.dataset.end, 0);
+      el.textContent = format(el, toInt(el.dataset.end, 0));
       return;
     }
 
-    el.textContent = toInt(el.dataset.start, 0);
+    el.textContent = format(el, toInt(el.dataset.start, 0));
     pending.add(el);
     io.observe(el);
   }
