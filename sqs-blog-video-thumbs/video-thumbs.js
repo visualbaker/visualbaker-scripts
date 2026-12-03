@@ -106,6 +106,8 @@
       soundCard = card;
       cards.forEach(function (c) {
         if (c.video) c.video.muted = c !== card;
+        // A video started by hand stops when another one takes the sound
+        if (card && c !== card && !autoplay) { c.userStarted = false; pauseCard(c); }
         c.host.classList.toggle('is-sound-on', c === card);
         sync(c);
       });
@@ -209,6 +211,7 @@
         }
         card.userPaused = false;
         card.userStarted = true;
+        setSound(card);   // pressing play is a user gesture, so the browser allows sound
         playCard(card);
       });
 
