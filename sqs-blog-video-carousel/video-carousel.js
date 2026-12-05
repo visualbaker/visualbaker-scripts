@@ -7,6 +7,7 @@
     rootSelector: '[data-vb-video-carousel]',
     source: '',             // data-source — the blog to pull posts from (required, e.g. "/portfolio")
     limit: 12,              // data-limit
+    sort: '',               // data-sort="order" to sort by each post's data-order number
     columns: 4,             // data-columns — cards across on desktop
     showCategory: true,     // data-category="false" to hide
     showTags: true,         // data-tags="false" to hide
@@ -52,6 +53,55 @@
     var origin = location.href;
     try { origin = new URL(base || location.href, location.href).href; } catch (err) {}
     try { return new URL(url.replace(/&amp;/g, '&'), origin).href; } catch (err) { return null; }
+  }
+
+  /* ── Find a post's position number (data-order="10" in a Code Block) ── */
+  function findOrder(html) {
+    if (!html) return null;
+    var els = new DOMParser().parseFromString(html, 'text/html').querySelectorAll('[data-order]');
+    for (var i = 0; i < els.length; i++) {
+      var value = els[i].getAttribute('data-order').trim();
+      if (value !== '' && isFinite(Number(value))) return Number(value);
+    }
+    return null;
+  }
+
+  /* ── Fetch one post's body ── */
+  function fetchBody(href) {
+    var base = href.split('#')[0];
+    var url = base + (base.indexOf('?') > -1 ? '&' : '?') + 'format=json';
+    return fetch(url, { credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.text() : ''; })
+      .then(function (text) {
+        try { return JSON.parse(text).item.body || ''; } catch (err) { return ''; }
+      });
+  }
+
+  /* ── Numbered posts first (low to high), the rest keep the blog's order ── */
+  function sortByOrder(posts) {
+    return Promise.all(posts.map(function (post, index) {
+      var entry = { post: post, index: index, order: findOrder(post.body) };
+      // Fetch only when the collection data shows neither a number nor a video
+      if (entry.order !== null || findVideo(post.body, post.fullUrl) || !post.fullUrl) return entry;
+      return fetchBody(post.fullUrl)
+        .then(function (body) {
+          if (body) post.body = body;   // reused for the video, so no second request
+          entry.order = findOrder(body);
+          return entry;
+        })
+        .catch(function (err) { log('Lookup failed', post.fullUrl, err); return entry; });
+    })).then(function (entries) {
+      entries.sort(function (a, b) {
+        if (a.order === b.order) return a.index - b.index;
+        if (a.order === null) return 1;
+        if (b.order === null) return -1;
+        return a.order - b.order;
+      });
+      return entries.map(function (e) {
+        log(e.post.fullUrl, 'order:', e.order === null ? 'none' : e.order);
+        return e.post;
+      });
+    });
   }
 
   /* ── Playback ── */
@@ -197,12 +247,8 @@
   function resolve(card) {
     if (card.src || card.lookup || !card.href) return;
     var base = card.href.split('#')[0];
-    var url = base + (base.indexOf('?') > -1 ? '&' : '?') + 'format=json';
-    card.lookup = fetch(url, { credentials: 'same-origin' })
-      .then(function (r) { return r.ok ? r.text() : ''; })
-      .then(function (text) {
-        var body = '';
-        try { body = JSON.parse(text).item.body || ''; } catch (err) {}
+    card.lookup = fetchBody(card.href)
+      .then(function (body) {
         card.src = findVideo(body, base);
         log(base, '\u2192', card.src || 'no .mp4 found in this post');
         buildVideo(card);
@@ -347,6 +393,7 @@
       '<p>Each card plays the video from that post. To change a video, edit the post. ' +
       'To change this section, edit this Code Block: <code>data-source</code> picks the blog, ' +
       '<code>data-limit</code> how many posts, <code>data-columns</code> how many across, ' +
+      '<code>data-sort="order"</code> sorts by the <code>data-order</code> number in each post, ' +
       '<code>data-autoplay="true"</code> starts videos on their own.</p>' +
       '<p class="vb-vc-note-small">This box only shows while editing. Visitors never see it.</p>';
     return note;
@@ -360,6 +407,7 @@
     var opts = {
       source: attr(root, 'source', CONFIG.source),
       limit: parseInt(attr(root, 'limit', CONFIG.limit), 10) || CONFIG.limit,
+      sort: String(attr(root, 'sort', CONFIG.sort)).toLowerCase(),
       columns: parseInt(attr(root, 'columns', CONFIG.columns), 10) || CONFIG.columns,
       showCategory: !isOff(attr(root, 'category', CONFIG.showCategory)),
       showTags: !isOff(attr(root, 'tags', CONFIG.showTags)),
@@ -418,22 +466,26 @@
         var items = (data && data.items) || [];
         log(items.length + ' post(s) from ' + opts.source);
         if (!items.length) { root.classList.add('is-empty'); return; }
-        items.slice(0, opts.limit).forEach(function (post) {
-          list.appendChild(makeCard(post, opts));
-        });
-        root.classList.add('is-ready');
-        updateArrows();
+        // Sort before applying the limit, so a low number is never cut off
+        var ordered = opts.sort === 'order' ? sortByOrder(items) : Promise.resolve(items);
+        return ordered.then(function (posts) {
+          posts.slice(0, opts.limit).forEach(function (post) {
+            list.appendChild(makeCard(post, opts));
+          });
+          root.classList.add('is-ready');
+          updateArrows();
 
-        // Arrows sit level with the middle of the thumbnails
-        var media = list.querySelector('.vb-vc-media');
-        if (media) {
-          var setHeight = function () {
-            root.style.setProperty('--vb-vc-media-h', media.getBoundingClientRect().height + 'px');
-          };
-          setHeight();
-          if (window.ResizeObserver) new ResizeObserver(setHeight).observe(media);
-          else window.addEventListener('resize', setHeight);
-        }
+          // Arrows sit level with the middle of the thumbnails
+          var media = list.querySelector('.vb-vc-media');
+          if (media) {
+            var setHeight = function () {
+              root.style.setProperty('--vb-vc-media-h', media.getBoundingClientRect().height + 'px');
+            };
+            setHeight();
+            if (window.ResizeObserver) new ResizeObserver(setHeight).observe(media);
+            else window.addEventListener('resize', setHeight);
+          }
+        });
       })
       .catch(function (err) { log('Could not load ' + opts.source, err); root.classList.add('is-empty'); });
   }
